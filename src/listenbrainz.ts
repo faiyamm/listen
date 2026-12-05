@@ -15,7 +15,7 @@ type ListensResponse = { payload?: { listens?: Listen[] } };
 
 const LISTENBRAINZ_API_URL = "https://api.listenbrainz.org/1/user/";
 // listenbrainz may block requests without an identifying user agent
-const USER_AGENT = "actkool-listen/0.3.0 ( https://github.com/faiyamm/listen )";
+const USER_AGENT = "actkool-listen/0.3.1 ( https://github.com/faiyamm/listen )";
 const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Request = {
@@ -51,6 +51,28 @@ function coverArtUrl(
   return isAllowedArtworkUrl(url) ? url : null;
 }
 
+async function requestListens(
+  fetcher: typeof fetch,
+  url: URL,
+  signal: AbortSignal,
+) {
+  const response = await fetcher(url, {
+    headers: { "User-Agent": USER_AGENT },
+    signal,
+  });
+  const data = (await response
+    .json()
+    .catch(() => null)) as ListensResponse | null;
+  return { response, data };
+}
+
+function isTransient(response: Response, data: ListensResponse | null) {
+  return (
+    response.status >= 500 ||
+    (response.ok && !Array.isArray(data?.payload?.listens))
+  );
+}
+
 async function fetchLatestListen(
   { username, fetcher, timeoutMs }: Request,
   path: "playing-now" | "listens",
@@ -61,13 +83,13 @@ async function fetchLatestListen(
   );
   if (path === "listens") url.searchParams.set("count", "1");
 
-  const response = await fetcher(url, {
-    headers: { "User-Agent": USER_AGENT },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const data = (await response
-    .json()
-    .catch(() => null)) as ListensResponse | null;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let { response, data } = await requestListens(fetcher, url, signal);
+  // from cloudflare workers, some connections to listenbrainz fail their tls
+  // handshake and cloudflare answers 525 itself. a new connection gets through
+  if (isTransient(response, data)) {
+    ({ response, data } = await requestListens(fetcher, url, signal));
+  }
   if (!response.ok || !Array.isArray(data?.payload?.listens)) {
     throw new Error(`ListenBrainz ${path} failed with ${response.status}`);
   }
