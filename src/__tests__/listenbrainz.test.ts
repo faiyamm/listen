@@ -281,6 +281,37 @@ describe("createNowPlayingEngine with ListenBrainz", () => {
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
+  it("gives up when the second try would run past the timeout", async () => {
+    const answerAfter = (
+      ms: number,
+      body: Response,
+      signal?: AbortSignal | null,
+    ) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(body), ms);
+        signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        });
+      });
+    const tries: Record<string, number> = {};
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      tries[path] = (tries[path] ?? 0) + 1;
+      return tries[path] === 1
+        ? answerAfter(120, new Response("error code: 525\n", { status: 525 }))
+        : answerAfter(150, Response.json(LISTENED_BBW), init?.signal);
+    });
+    const engine = createNowPlayingEngine({
+      service: "listenbrainz",
+      username: "listener",
+      fetcher,
+      timeoutMs: 200,
+    });
+
+    await expect(engine.getTrack()).rejects.toThrow("aborted due to timeout");
+  });
+
   it("doesn't ask again when ListenBrainz rate limits", async () => {
     const fetcher = fakeListenbrainz({ status: 429 });
 
