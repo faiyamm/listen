@@ -229,6 +229,65 @@ describe("createNowPlayingEngine with ListenBrainz", () => {
     await expect(engineWith(fetcher).getTrack()).rejects.toThrow("503");
   });
 
+  it("asks again once when Cloudflare can't reach ListenBrainz", async () => {
+    const handshakeFailed = () =>
+      new Response("error code: 525\n", {
+        status: 525,
+        headers: { "content-type": "text/plain; charset=UTF-8" },
+      });
+    const answers: Record<string, Response[]> = {
+      "/1/user/listener/playing-now": [
+        handshakeFailed(),
+        Response.json(PLAYING_BBW),
+      ],
+      "/1/user/listener/listens": [
+        handshakeFailed(),
+        Response.json(LISTENED_BBW),
+      ],
+    };
+    const fetcher = vi.fn<typeof fetch>(async (input) =>
+      answers[new URL(String(input)).pathname].shift()!,
+    );
+
+    const track = await engineWith(fetcher).getTrack();
+
+    expect(track).toMatchObject({ name: "BBW", nowPlaying: true });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks again once when a 200 arrives with a body that can't be read", async () => {
+    const answers: Record<string, Response[]> = {
+      "/1/user/listener/playing-now": [Response.json(NOTHING)],
+      "/1/user/listener/listens": [
+        new Response('{"payload":', { status: 200 }),
+        Response.json(LISTENED_BBW),
+      ],
+    };
+    const fetcher = vi.fn<typeof fetch>(async (input) =>
+      answers[new URL(String(input)).pathname].shift()!,
+    );
+
+    const track = await engineWith(fetcher).getTrack();
+
+    expect(track).toMatchObject({ name: "BBW", scrobbledAt: 1_000_000 });
+  });
+
+  it("gives up when the second try can't reach ListenBrainz either", async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      async () => new Response("error code: 525\n", { status: 525 }),
+    );
+
+    await expect(engineWith(fetcher).getTrack()).rejects.toThrow("525");
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("doesn't ask again when ListenBrainz rate limits", async () => {
+    const fetcher = fakeListenbrainz({ status: 429 });
+
+    await expect(engineWith(fetcher).getTrack()).rejects.toThrow("429");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("takes the length of the song playing now from its listen", async () => {
     const fetcher = fakeListenbrainz({
       playingNow: {
