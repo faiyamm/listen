@@ -15,7 +15,7 @@ type ListensResponse = { payload?: { listens?: Listen[] } };
 
 const LISTENBRAINZ_API_URL = "https://api.listenbrainz.org/1/user/";
 // listenbrainz may block requests without an identifying user agent
-const USER_AGENT = "actkool-listen/0.3.0 ( https://github.com/faiyamm/listen )";
+const USER_AGENT = "actkool-listen/0.3.1 ( https://github.com/faiyamm/listen )";
 const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Request = {
